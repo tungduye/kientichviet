@@ -312,7 +312,11 @@ export default function Home() {
                         </strong>
                       </>
                     ) : (
-                      <strong className="product-price">{product.price}</strong>
+                      <strong className="product-price">
+                        {product.slug === "thap-rua"
+                          ? "332.100 đ"
+                          : product.price}
+                      </strong>
                     )}
                   </div>
                   <Link
