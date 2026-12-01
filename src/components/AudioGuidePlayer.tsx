@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react"
+import { emitKiti } from "../features/kiti/kitiPoses"
 
 import {
   Play,
@@ -152,6 +153,7 @@ export default function AudioGuidePlayer({
         await audioRef.current.play()
 
         setIsPlaying(true)
+        emitKiti("audio-play")
       } catch (err) {
         console.error("Audio playback error:", err)
       }

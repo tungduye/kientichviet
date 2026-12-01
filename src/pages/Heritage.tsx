@@ -5,6 +5,7 @@ import { useParams, Link } from "react-router-dom"
 import { Icon, LinkButton } from "../components/Shared"
 
 import AudioGuidePlayer from "../components/AudioGuidePlayer"
+import { emitKiti } from "../features/kiti/kitiPoses"
 
 import { useCatalog } from "../context/CatalogContext"
 
@@ -34,6 +35,10 @@ export default function Heritage() {
   const product = findProduct(id)
 
   const [is3DModalOpen, setIs3DModalOpen] = useState(false)
+
+  useEffect(() => {
+    emitKiti("heritage")
+  }, [id])
 
   const open3DButtonRef = useRef<HTMLButtonElement>(null)
 

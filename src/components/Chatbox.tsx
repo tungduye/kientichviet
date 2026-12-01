@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import ReactMarkdown from "react-markdown"
 
 import { Icon } from "./Shared"
+import { useLocation } from "react-router-dom"
+
+import { KITI_FACE_IMAGE, KitiMascot } from "./KitiMascot"
+import { useKitiDirector } from "./useKitiDirector"
+import { KitiPose, emitKiti } from "../features/kiti/kitiPoses"
 import {
   ChatMessage,
   buildScopedChatPrompt,
@@ -13,7 +18,6 @@ import {
 import { supabase } from "../integrations/supabase/client"
 import { useSiteContent } from "../context/SiteContentContext"
 
-const MASCOT_IMAGE = "/images/linh-vat-kien-tich.png"
 const STARTER_QUESTIONS = [
   "Tháp Rùa có những phiên bản nào?",
   "Hướng dẫn tôi bắt đầu lắp ghép mô hình.",
@@ -65,6 +69,12 @@ export default function Chatbox() {
   const [isTyping, setIsTyping] = useState(false)
   const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
+  const [isPointing, setIsPointing] = useState(false)
+  const [isPresenting, setIsPresenting] = useState(false)
+  const [isGreeting, setIsGreeting] = useState(false)
+  const [isBowing, setIsBowing] = useState(false)
+  const { pathname } = useLocation()
+  const wasTypingRef = useRef(false)
   const [voiceNotice, setVoiceNotice] = useState("")
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
@@ -204,7 +214,7 @@ export default function Chatbox() {
           }
           reply = message || "Trợ lý tạm thời không phản hồi. Vui lòng thử lại."
         }
-        reply = reply.replaceAll("\u2014", "-").replaceAll("\u2013", "-")
+        reply = reply.replace(/[\u2013\u2014]/g, "-")
         const assistantMessage = createChatMessage(
           "assistant",
           reply,
@@ -216,6 +226,7 @@ export default function Chatbox() {
       } catch {
         if (conversationGenerationRef.current !== conversationGeneration) return
         const fallback = "Không kết nối được trợ lý. Vui lòng thử lại."
+        emitKiti("chat-error")
         setMessages((previous) => [
           ...previous,
           createChatMessage("assistant", fallback, Date.now() + 1),
@@ -304,35 +315,134 @@ export default function Chatbox() {
     setIsListening(false)
     setIsTyping(false)
     setIsOpen(false)
+    setIsBowing(true)
   }
+
+  const openChat = () => {
+    setIsPointing(false)
+    setIsGreeting(true)
+    setIsOpen(true)
+  }
+
+  useEffect(() => {
+    if (!isGreeting) return
+    const timer = window.setTimeout(() => setIsGreeting(false), 1400)
+    return () => window.clearTimeout(timer)
+  }, [isGreeting])
+
+  useEffect(() => {
+    if (!isBowing) return
+    const timer = window.setTimeout(() => setIsBowing(false), 1300)
+    return () => window.clearTimeout(timer)
+  }, [isBowing])
+
+  const { reaction, ambient } = useKitiDirector({ isOpen, pathname })
+  const mascotTapsRef = useRef<number[]>([])
+  const [isTucked, setIsTucked] = useState(false)
+  // On phones KiTi slides half out of the way while the page is scrolling.
+  useEffect(() => {
+    let timer = 0
+    const onScroll = () => {
+      if (window.innerWidth > 580) return
+      setIsTucked(true)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setIsTucked(false), 900)
+    }
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => {
+      window.removeEventListener("scroll", onScroll)
+      window.clearTimeout(timer)
+    }
+  }, [])
+  // Three quick taps on KiTi in the chat header make it jump.
+  const handleMascotTap = () => {
+    const now = Date.now()
+    const recent = [...mascotTapsRef.current.filter((time) => now - time < 900), now]
+    mascotTapsRef.current = recent.length >= 3 ? [] : recent
+    if (recent.length >= 3) emitKiti("kiti-tap")
+  }
+
+  useEffect(() => {
+    if (wasTypingRef.current && !isTyping) {
+      setIsPresenting(true)
+      const timer = window.setTimeout(() => setIsPresenting(false), 1600)
+      wasTypingRef.current = isTyping
+      return () => window.clearTimeout(timer)
+    }
+    wasTypingRef.current = isTyping
+  }, [isTyping])
+
+  const headerPose: KitiPose =
+    reaction ??
+    (isGreeting
+      ? "wave"
+      : isListening
+        ? "ponder"
+        : isTyping
+          ? "build"
+          : isPresenting
+            ? "guide"
+            : isSpeaking
+              ? "reading"
+              : "hold")
+
+  const triggerPose: KitiPose =
+    reaction ?? (isBowing ? "bow" : isPointing ? "guide" : (ambient ?? "default"))
 
   return (
     <>
       <button
-        onClick={() => setIsOpen(true)}
-        className="chat-floating-trigger"
+        type="button"
+        onClick={openChat}
+        onPointerEnter={() => setIsPointing(true)}
+        onPointerLeave={() => setIsPointing(false)}
+        onFocus={() => setIsPointing(true)}
+        onBlur={() => setIsPointing(false)}
+        className={`chat-floating-trigger${isTucked ? " is-tucked" : ""}`}
         style={{ display: isOpen ? "none" : "flex" }}
-        aria-label="Mở Trợ lý Kiến Tích AI"
+        aria-label="Mở trò chuyện với KiTi"
+        aria-expanded={isOpen}
+        aria-controls="kiti-chat-panel"
       >
-        <span className="chat-trigger-icon chat-mascot-frame">
-          <img src={MASCOT_IMAGE} alt="" />
+        <KitiMascot
+          className="chat-trigger-mascot"
+          pose={triggerPose}
+          followPointer
+        />
+        <span className="chat-trigger-greeting" aria-hidden="true">
+          Mình cùng khám phá nhé!
         </span>
-        <span className="chat-trigger-text">Hỏi Trợ lý AI</span>
       </button>
 
       {isOpen && (
         <section
+          id="kiti-chat-panel"
           className="chat-panel-container"
           aria-label="Trợ lý Kiến Tích Việt"
         >
           <header className="chat-panel-header">
             <div className="chat-panel-title">
-              <span className="chat-mascot-frame chat-mascot-header">
-                <img src={MASCOT_IMAGE} alt="Linh vật Kiến Tích Việt" />
+              <span className="chat-mascot-header" onClick={handleMascotTap}>
+                <KitiMascot pose={headerPose} label="KiTi, linh vật Kiến Tích Việt" />
+                {isSpeaking && (
+                  <span className="chat-speaking-wave" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
               </span>
               <div>
                 <h3>{text("chat.title")}</h3>
-                <small>{text("chat.subtitle")}</small>
+                <small>
+                  {isTyping
+                    ? "KiTi đang tìm câu trả lời…"
+                    : isListening
+                      ? "KiTi đang lắng nghe…"
+                      : isSpeaking
+                        ? "KiTi đang đọc cho bạn nghe…"
+                        : text("chat.subtitle")}
+                </small>
               </div>
             </div>
             <div className="chat-header-actions">
@@ -353,9 +463,10 @@ export default function Chatbox() {
           <div className="chat-messages" aria-live="polite">
             {messages.length === 0 ? (
               <div className="chat-welcome">
-                <span className="chat-mascot-frame chat-mascot-welcome">
-                  <img src={MASCOT_IMAGE} alt="" />
-                </span>
+                <KitiMascot
+                  className="chat-mascot-welcome"
+                  pose={isListening ? "ponder" : "wave"}
+                />
                 <h4>{text("chat.welcomeTitle")}</h4>
                 <p>{text("chat.welcomeBody")}</p>
                 <div className="chat-starter-list">
@@ -377,7 +488,7 @@ export default function Chatbox() {
                 >
                   {message.sender === "assistant" && (
                     <span className="chat-mascot-frame chat-message-avatar">
-                      <img src={MASCOT_IMAGE} alt="" />
+                      <img src={KITI_FACE_IMAGE} alt="" />
                     </span>
                   )}
                   <div
@@ -416,13 +527,16 @@ export default function Chatbox() {
             )}
             {isTyping && (
               <div className="chat-message-row chat-message-assistant">
-                <span className="chat-mascot-frame chat-message-avatar">
-                  <img src={MASCOT_IMAGE} alt="" />
+                <span className="chat-mascot-frame chat-message-avatar is-thinking">
+                  <img src={KITI_FACE_IMAGE} alt="" />
                 </span>
                 <div className="chat-typing" aria-label="Trợ lý đang trả lời">
-                  <i />
-                  <i />
-                  <i />
+                  <span className="chat-assembly-blocks" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span>KiTi đang ghép câu trả lời…</span>
                 </div>
               </div>
             )}

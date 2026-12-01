@@ -95,6 +95,7 @@ export type Database = {
           product_key: string
           revision: number
           sort_order: number
+          specifications: Json | null
           updated_at: string
           variant_id: string | null
         }
@@ -107,6 +108,7 @@ export type Database = {
           product_key: string
           revision?: number
           sort_order?: number
+          specifications?: Json | null
           updated_at?: string
           variant_id?: string | null
         }
@@ -119,6 +121,7 @@ export type Database = {
           product_key?: string
           revision?: number
           sort_order?: number
+          specifications?: Json | null
           updated_at?: string
           variant_id?: string | null
         }

@@ -4,6 +4,7 @@ import { Link } from "react-router-dom"
 import { toast } from "../Motion"
 import { useSiteContent } from "../../context/SiteContentContext"
 import { supabase } from "../../integrations/supabase/client"
+import { emitKiti } from "../../features/kiti/kitiPoses"
 
 export default function Footer() {
   const { text } = useSiteContent()
@@ -32,6 +33,7 @@ export default function Footer() {
       }
 
       setIsSubscribed(true)
+      emitKiti("newsletter")
       toast(error ? "Email này đã đăng ký nhận tin rồi." : "Cảm ơn anh/chị đã đăng ký nhận tin!")
       setNewsletterEmail("")
     } catch {

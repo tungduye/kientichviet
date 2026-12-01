@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from "react"
+import { emitKiti } from "../features/kiti/kitiPoses"
 
 import {
   RotateCcw,
@@ -222,7 +223,10 @@ export default function ModelViewer3D({
     }
 
     const handleArStatus = (event: any) => {
-      if (event?.detail?.status === "failed") {
+      const status = event?.detail?.status
+      if (status === "object-placed") emitKiti("ar-found")
+      if (status === "failed") {
+        emitKiti("ar-lost")
         setShowArModal(true)
       }
     }
@@ -343,6 +347,7 @@ export default function ModelViewer3D({
   const handleArClick = useCallback(() => {
     const el = viewerRef.current
 
+    emitKiti("ar-open")
     if (el && isArSupported && typeof el.activateAR === "function") {
       try {
         el.activateAR()

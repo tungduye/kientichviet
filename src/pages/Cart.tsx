@@ -1,4 +1,4 @@
-import { useState, FormEvent } from "react"
+import { useEffect, useState, FormEvent } from "react"
 
 import { Spinner, toast } from "../components/Motion"
 
@@ -9,6 +9,8 @@ import { LinkButton, Icon } from "../components/Shared"
 import { Link } from "react-router-dom"
 
 import { supabase } from "../integrations/supabase/client"
+
+import { emitKiti } from "../features/kiti/kitiPoses"
 
 export default function Cart() {
   const { cartItems, updateQuantity, removeFromCart, clearCart } = useCart()
@@ -29,6 +31,15 @@ export default function Cart() {
     useState<"idle" | "loading" | "success" | "error">("idle")
 
   const [errorMessage, setErrorMessage] = useState("")
+
+  useEffect(() => {
+    if (errorMessage) emitKiti("form-error")
+  }, [errorMessage])
+
+  const isCartEmpty = cartItems.length === 0
+  useEffect(() => {
+    if (isCartEmpty && status !== "success") emitKiti("cart-empty")
+  }, [isCartEmpty, status])
 
   const [submittedOrder, setSubmittedOrder] = useState<{
     orderId: string
@@ -200,6 +211,7 @@ export default function Cart() {
       })
 
       setStatus("success")
+      emitKiti("order-success")
 
       toast(
         orderResult.sheetSynced

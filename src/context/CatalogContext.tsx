@@ -59,6 +59,8 @@ function mapCatalogSetting(row: {
   }
 }
 
+type CatalogRow = Parameters<typeof mapCatalogSetting>[0]
+
 export function CatalogProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<CatalogSetting[]>([])
   const [loading, setLoading] = useState(true)
@@ -67,12 +69,14 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async (showLoading = true) => {
     if (showLoading) setLoading(true)
 
-    let { data, error: catalogError } = await supabase
+    const latestResult = await supabase
       .from("product_catalog_settings")
       .select(
         "product_key, product_id, variant_id, price, image_url, image_urls, is_visible, sort_order, revision, specifications",
       )
       .order("sort_order")
+    let data = latestResult.data as CatalogRow[] | null
+    let catalogError = latestResult.error
 
     if (catalogError?.code === "42703" || catalogError?.code === "PGRST204") {
       const legacyResult = await supabase
@@ -81,7 +85,7 @@ export function CatalogProvider({ children }: { children: ReactNode }) {
           "product_key, product_id, variant_id, price, image_url, image_urls, is_visible, sort_order, revision",
         )
         .order("sort_order")
-      data = legacyResult.data
+      data = legacyResult.data as CatalogRow[] | null
       catalogError = legacyResult.error
     }
 

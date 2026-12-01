@@ -10,6 +10,7 @@ import { useState, useRef, useEffect } from "react"
 import { QRCodeSVG } from "qrcode.react"
 
 import { buildVariantProduct } from "../features/products/productVariants"
+import { emitKiti } from "../features/kiti/kitiPoses"
 import { isUpcomingProduct } from "../data/products"
 import ProductReviews from "../components/catalog/ProductReviews"
 import ModelViewer3D from "../components/ModelViewer3D"
@@ -48,6 +49,9 @@ export default function ProductDetail() {
   const specifications =
     selectedProduct?.specifications ?? product?.specifications
   const isProductUpcoming = product ? isUpcomingProduct(product) : false
+  useEffect(() => {
+    if (isProductUpcoming) emitKiti("coming-soon")
+  }, [isProductUpcoming, product?.id])
   const galleryImages = selectedVariant
     ? selectedVariant.imageUrls.length
       ? selectedVariant.imageUrls
@@ -127,6 +131,7 @@ export default function ProductDetail() {
         await audio.play()
 
         setPlaying(true)
+        emitKiti("audio-play")
       } catch (err) {
         console.error("Không thể phát âm thanh:", err)
       }
@@ -274,7 +279,10 @@ export default function ProductDetail() {
                       className={
                         selectedVariant?.id === variant.id ? "is-selected" : ""
                       }
-                      onClick={() => setSelectedVariantId(variant.id)}
+                      onClick={() => {
+                        setSelectedVariantId(variant.id)
+                        emitKiti("variant-select")
+                      }}
                     >
                       <span>
                         <strong>{variant.name}</strong>

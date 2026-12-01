@@ -1,6 +1,13 @@
 import { LinkButton } from "../components/Shared"
+import { useEffect } from "react"
+
+import { emitKiti } from "../features/kiti/kitiPoses"
 
 export default function NotFound() {
+  useEffect(() => {
+    emitKiti("not-found")
+  }, [])
+
   return (
     <section
       className="section-pad flex flex-col items-center justify-center text-center"

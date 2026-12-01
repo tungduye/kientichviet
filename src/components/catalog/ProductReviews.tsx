@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { supabase } from "../../integrations/supabase/client"
+import { emitKiti } from "../../features/kiti/kitiPoses"
 
 type ProductReview = {
   id: string
@@ -103,8 +104,11 @@ export default function ProductReviews({ productId }: { productId: string }) {
 
     if (submitError) {
       setSubmitError("Chưa gửi được đánh giá. Vui lòng thử lại sau.")
+      emitKiti("form-error")
       return
     }
+
+    emitKiti("review-sent")
 
     setCustomerName("")
     setRating(5)

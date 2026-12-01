@@ -4,6 +4,7 @@ import { AmbientLight, Box3, DirectionalLight, Matrix4, Quaternion, Raycaster, S
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js"
 
 import { getArReadiness, type ArExperienceConfig } from "../features/ar/arConfig"
+import { emitKiti } from "../features/kiti/kitiPoses"
 import { supabase } from "../integrations/supabase/client"
 import ModelViewer3D from "../components/ModelViewer3D"
 
@@ -276,9 +277,11 @@ export default function ArExperience() {
             if (otherIndex !== index) otherAnchor.group.visible = false
           })
           setTargetState("tracking")
+          emitKiti("ar-found")
           setStatus(`Đã nhận diện ảnh ${label} - mô hình đang bám theo ảnh.`)
         }
         anchor.onTargetLost = () => {
+          emitKiti("ar-lost")
           if (hasLastPose) {
             anchor.group.matrix.copy(lastPose)
             anchor.group.matrixWorldNeedsUpdate = true
