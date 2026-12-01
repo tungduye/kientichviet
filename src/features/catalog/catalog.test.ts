@@ -158,3 +158,12 @@ describe("catalog settings", () => {
     ).toBeNull()
   })
 })
+
+describe("product photo resizing", () => {
+  it("keeps photos within 2000px on the longest side", async () => {
+    const { fitWithin } = await import("./compressImage")
+    expect(fitWithin(4032, 3024)).toEqual({ width: 2000, height: 1500 })
+    expect(fitWithin(3024, 4032)).toEqual({ width: 1500, height: 2000 })
+    expect(fitWithin(1200, 800)).toEqual({ width: 1200, height: 800 })
+  })
+})

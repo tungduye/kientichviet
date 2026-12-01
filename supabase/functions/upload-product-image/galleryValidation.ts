@@ -10,9 +10,16 @@ export function parseExpectedRevision(
     : null
 }
 
+/**
+ * Parses the gallery the admin wants to keep. A URL is accepted when it lives
+ * in this project's bucket, or when it is already stored for the product
+ * (older galleries can hold site images such as "/images/..." or files from
+ * a previous storage project). Anything else is rejected.
+ */
 export function parseTrustedGalleryUrls(
   rawValue: FormDataEntryValue | null,
   trustedPublicPrefix: string,
+  storedUrls: readonly string[] = [],
 ): string[] {
   if (rawValue === null || rawValue === "") return []
   if (typeof rawValue !== "string")
@@ -37,7 +44,7 @@ export function parseTrustedGalleryUrls(
       (url) =>
         typeof url !== "string" ||
         url.length > 2048 ||
-        !url.startsWith(trustedPublicPrefix),
+        !(url.startsWith(trustedPublicPrefix) || storedUrls.includes(url)),
     )
   ) {
     throw new Error("Danh sách ảnh không hợp lệ.")

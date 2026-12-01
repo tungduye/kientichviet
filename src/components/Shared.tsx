@@ -2,7 +2,7 @@ import { ReactNode } from "react"
 
 import { Link, useLocation } from "react-router-dom"
 
-export type IconName = "arrow" | "bag" | "box" | "close" | "cube" | "headphones" | "menu" | "microphone" | "nfc" | "phone" | "play" | "plus" | "sparkle" | "trash"
+export type IconName = "arrow" | "bag" | "box" | "check" | "close" | "image" | "cube" | "headphones" | "menu" | "microphone" | "nfc" | "phone" | "play" | "plus" | "sparkle" | "trash"
 
 export { products, findProduct } from "../data/products"
 
@@ -58,7 +58,17 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
       </>
     ),
 
+    check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+
     close: <path d="m6 6 12 12M18 6 6 18" />,
+
+    image: (
+      <>
+        <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+        <circle cx="9" cy="10" r="1.6" />
+        <path d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5" />
+      </>
+    ),
 
     cube: (
       <>

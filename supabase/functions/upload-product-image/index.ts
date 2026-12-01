@@ -133,26 +133,6 @@ Deno.serve(async (req) => {
       return json({ error: "Dữ liệu upload không hợp lệ." }, 400, corsHeaders)
     }
 
-    const publicPrefix = `${supabaseUrl}/storage/v1/object/public/product-images/`
-    let retainedImageUrls: string[]
-    try {
-      retainedImageUrls = parseTrustedGalleryUrls(
-        formData.get("imageUrls"),
-        publicPrefix,
-      )
-    } catch (error) {
-      return json(
-        {
-          error:
-            error instanceof Error
-              ? error.message
-              : "Danh sách ảnh không hợp lệ.",
-        },
-        400,
-        corsHeaders,
-      )
-    }
-
     const { data: catalogRow } = await adminClient
       .from("product_catalog_settings")
       .select("product_key, image_url, image_urls, revision")
@@ -168,6 +148,27 @@ Deno.serve(async (req) => {
       : catalogRow.image_url
         ? [catalogRow.image_url]
         : []
+    const publicPrefix = `${supabaseUrl}/storage/v1/object/public/product-images/`
+    let retainedImageUrls: string[]
+    try {
+      retainedImageUrls = parseTrustedGalleryUrls(
+        formData.get("imageUrls"),
+        publicPrefix,
+        storedImageUrls,
+      )
+    } catch (error) {
+      return json(
+        {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Danh sách ảnh không hợp lệ.",
+        },
+        400,
+        corsHeaders,
+      )
+    }
+
     if (retainedImageUrls.some((url) => !storedImageUrls.includes(url))) {
       return json({ error: "Danh sách ảnh không hợp lệ." }, 400, corsHeaders)
     }

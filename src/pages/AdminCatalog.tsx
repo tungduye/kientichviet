@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import type { User } from "@supabase/supabase-js"
 
 import { useCatalog } from "../context/CatalogContext"
@@ -9,6 +9,8 @@ import {
   type CatalogVariant,
 } from "../features/catalog/catalog"
 import { supabase } from "../integrations/supabase/client"
+import { compressProductImage } from "../features/catalog/compressImage"
+import { Icon } from "../components/Shared"
 import AdminContentEditor from "../components/admin/AdminContentEditor"
 import AdminReviews from "../components/admin/AdminReviews"
 import type { ProductSpecifications } from "../data/products"
@@ -27,6 +29,35 @@ interface EditorItem {
   variant?: CatalogVariant
 }
 
+interface EditorGroup {
+  id: string
+  name: string
+  items: EditorItem[]
+}
+
+const SPECIFICATION_FIELDS = [
+  ["pieces", "Số mảnh"],
+  ["time", "Thời gian"],
+  ["difficulty", "Độ khó"],
+  ["material", "Chất liệu"],
+  ["size", "Kích thước"],
+  ["audience", "Đối tượng"],
+] as const
+
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved" }
+  | { kind: "error"; message: string }
+
+function sameList(a: readonly string[], b: readonly string[]) {
+  return a.length === b.length && a.every((value, index) => value === b[index])
+}
+
+function sameSpecifications(a: ProductSpecifications, b: ProductSpecifications) {
+  return SPECIFICATION_FIELDS.every(([key]) => a[key] === b[key])
+}
+
 function CatalogEditorCard({
   item,
   onSaved,
@@ -40,18 +71,26 @@ function CatalogEditorCard({
   const [galleryUrls, setGalleryUrls] = useState(item.imageUrls)
   const [pendingPreviewUrls, setPendingPreviewUrls] = useState<string[]>([])
   const [newFilesFirst, setNewFilesFirst] = useState(false)
-  const [status, setStatus] = useState("")
-  const [saving, setSaving] = useState(false)
+  const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" })
+  const [notice, setNotice] = useState("")
+  const [preparing, setPreparing] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [specifications, setSpecifications] = useState(item.specifications)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const itemRef = useRef(item)
+  itemRef.current = item
 
+  // Reset only when this row was saved (new revision), so refreshing the
+  // catalog after another card saves never wipes unsaved edits here.
   useEffect(() => {
-    setPrice(item.price)
-    setIsVisible(item.isVisible)
-    setGalleryUrls(item.imageUrls)
+    const current = itemRef.current
+    setPrice(current.price)
+    setIsVisible(current.isVisible)
+    setGalleryUrls(current.imageUrls)
     setFiles([])
     setNewFilesFirst(false)
-    setSpecifications(item.specifications)
-  }, [item])
+    setSpecifications(current.specifications)
+  }, [item.key, item.revision])
 
   useEffect(() => {
     const objectUrls = files.map((file) => URL.createObjectURL(file))
@@ -59,43 +98,67 @@ function CatalogEditorCard({
     return () => objectUrls.forEach((url) => URL.revokeObjectURL(url))
   }, [files])
 
-  const handleFileChange = (selectedFiles: File[]) => {
-    if (!selectedFiles.length) return
-    const validationError = selectedFiles
-      .map(validateProductImage)
-      .find(Boolean)
-    if (validationError) {
-      setStatus(validationError)
-      return
-    }
-    if (
-      galleryUrls.length + files.length + selectedFiles.length >
-      MAX_PRODUCT_GALLERY_IMAGES
-    ) {
-      setStatus(
-        `Mỗi dòng sản phẩm chỉ lưu tối đa ${MAX_PRODUCT_GALLERY_IMAGES} ảnh.`,
-      )
-      return
-    }
+  useEffect(() => {
+    if (saveState.kind !== "saved") return
+    const timer = window.setTimeout(() => setSaveState({ kind: "idle" }), 2400)
+    return () => window.clearTimeout(timer)
+  }, [saveState])
 
-    setStatus("")
-    setFiles((current) => [...current, ...selectedFiles])
+  const totalImages = galleryUrls.length + files.length
+  const isDirty =
+    price.trim() !== item.price.trim() ||
+    isVisible !== item.isVisible ||
+    files.length > 0 ||
+    newFilesFirst ||
+    !sameList(galleryUrls, item.imageUrls) ||
+    !sameSpecifications(specifications, item.specifications)
+  const saving = saveState.kind === "saving"
+
+  const addFiles = async (selectedFiles: File[]) => {
+    const images = selectedFiles.filter((file) => file.type.startsWith("image/"))
+    if (!images.length) {
+      setNotice("Chỉ nhận tệp ảnh")
+      return
+    }
+    const room = MAX_PRODUCT_GALLERY_IMAGES - totalImages
+    if (room <= 0) {
+      setNotice(`Tối đa ${MAX_PRODUCT_GALLERY_IMAGES} ảnh`)
+      return
+    }
+    setNotice("")
+    setPreparing(true)
+    try {
+      const prepared = await Promise.all(images.slice(0, room).map(compressProductImage))
+      const invalid = prepared.map(validateProductImage).find(Boolean)
+      if (invalid) {
+        setNotice(invalid.replace(/\.$/, ""))
+        return
+      }
+      setFiles((current) => [...current, ...prepared])
+      if (images.length > room) setNotice(`Chỉ thêm ${room} ảnh, tối đa ${MAX_PRODUCT_GALLERY_IMAGES}`)
+    } finally {
+      setPreparing(false)
+    }
   }
 
-  const previewUrl = newFilesFirst
+  const coverUrl = newFilesFirst
     ? pendingPreviewUrls[0] || galleryUrls[0] || item.previewImageUrl
     : galleryUrls[0] || pendingPreviewUrls[0] || item.previewImageUrl
 
   const handleSave = async () => {
+    if (!isDirty || saving) return
     const normalizedPrice = price.trim()
     if (!normalizedPrice) {
-      setStatus("Giá không được để trống.")
+      setSaveState({ kind: "error", message: "Nhập giá hiển thị" })
+      return
+    }
+    const missing = SPECIFICATION_FIELDS.find(([key]) => !specifications[key].trim())
+    if (missing) {
+      setSaveState({ kind: "error", message: `Nhập ${missing[1].toLowerCase()}` })
       return
     }
 
-    setSaving(true)
-    setStatus("")
-
+    setSaveState({ kind: "saving" })
     try {
       const formData = new FormData()
       formData.append("productKey", item.key)
@@ -126,56 +189,175 @@ function CatalogEditorCard({
         throw new Error(detail)
       }
       if (!Array.isArray(uploadData?.imageUrls))
-        throw new Error("Upload không trả về thư viện ảnh.")
+        throw new Error("Máy chủ không trả về thư viện ảnh")
 
       await onSaved()
       setFiles([])
       setNewFilesFirst(false)
-      setStatus("Đã lưu thay đổi.")
+      setSaveState({ kind: "saved" })
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Lỗi không xác định"
-      setStatus(`Không thể lưu: ${message}`)
-    } finally {
-      setSaving(false)
+        error instanceof Error ? error.message.replace(/\.$/, "") : "Lỗi không xác định"
+      setSaveState({ kind: "error", message })
     }
   }
 
+  const statusText =
+    saveState.kind === "saving"
+      ? files.length
+        ? `Đang tải ${files.length} ảnh lên…`
+        : "Đang lưu…"
+      : saveState.kind === "saved"
+        ? "Đã lưu"
+        : saveState.kind === "error"
+          ? saveState.message
+          : isDirty
+            ? "Chưa lưu"
+            : ""
+
   return (
-    <article className={`admin-product-card ${isVisible ? "" : "is-hidden"}`}>
-      <div className="admin-product-image">
-        {previewUrl ? (
-          <img src={previewUrl} alt={`Xem trước ${item.title}`} />
-        ) : (
-          <span>Chưa có ảnh</span>
-        )}
+    <article className={`admin-product-card${isVisible ? "" : " is-hidden"}${isDirty ? " is-dirty" : ""}`}>
+      <div
+        className={`admin-media${dragging ? " is-dragging" : ""}`}
+        onDragOver={(event) => {
+          if (!event.dataTransfer.types.includes("Files")) return
+          event.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault()
+          setDragging(false)
+          void addFiles(Array.from(event.dataTransfer.files))
+        }}
+      >
+        <div className="admin-media-cover">
+          {coverUrl ? (
+            <img src={coverUrl} alt={`Ảnh bìa ${item.title}`} loading="lazy" decoding="async" />
+          ) : (
+            <span className="admin-media-empty">
+              <Icon name="image" size={18} />
+              Chưa có ảnh
+            </span>
+          )}
+        </div>
+        <div className="admin-gallery" aria-label={`Thư viện ảnh ${item.title}`}>
+          {galleryUrls.map((url, index) => (
+            <div className={index === 0 && !newFilesFirst ? "is-cover" : ""} key={url}>
+              <button
+                type="button"
+                className="admin-gallery-image"
+                onClick={() => {
+                  setGalleryUrls((current) => moveGalleryImageToFront(current, index))
+                  setNewFilesFirst(false)
+                }}
+                title="Đặt làm ảnh bìa"
+                aria-label={`Đặt ảnh ${index + 1} làm ảnh bìa`}
+              >
+                <img src={url} alt="" loading="lazy" decoding="async" />
+              </button>
+              <button
+                type="button"
+                className="admin-gallery-remove"
+                onClick={() =>
+                  setGalleryUrls((current) => current.filter((_, itemIndex) => itemIndex !== index))
+                }
+                title="Bỏ ảnh"
+                aria-label={`Bỏ ảnh ${index + 1}`}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          ))}
+          {pendingPreviewUrls.map((url, index) => (
+            <div
+              className={`is-new${index === 0 && newFilesFirst ? " is-cover" : ""}`}
+              key={url}
+            >
+              <button
+                type="button"
+                className="admin-gallery-image"
+                onClick={() => {
+                  setFiles((current) => moveGalleryImageToFront(current, index))
+                  setNewFilesFirst(true)
+                }}
+                title="Đặt làm ảnh bìa"
+                aria-label={`Đặt ảnh mới ${index + 1} làm ảnh bìa`}
+              >
+                <img src={url} alt="" />
+              </button>
+              <button
+                type="button"
+                className="admin-gallery-remove"
+                onClick={() =>
+                  setFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))
+                }
+                title="Bỏ ảnh"
+                aria-label={`Bỏ ảnh mới ${index + 1}`}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          ))}
+          {totalImages < MAX_PRODUCT_GALLERY_IMAGES && (
+            <button
+              type="button"
+              className="admin-gallery-add"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={preparing || saving}
+            >
+              <Icon name="plus" size={16} />
+              {preparing ? "Đang xử lý…" : "Thêm ảnh"}
+            </button>
+          )}
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept="image/*"
+            hidden
+            onChange={(event) => {
+              void addFiles(Array.from(event.target.files ?? []))
+              event.target.value = ""
+            }}
+          />
+        </div>
+        <div className="admin-media-meta">
+          <span>Ảnh {totalImages}/{MAX_PRODUCT_GALLERY_IMAGES}</span>
+          {notice && <span className="admin-media-notice">{notice}</span>}
+        </div>
       </div>
+
       <div className="admin-product-fields">
-        <div>
-          <small>{item.subtitle}</small>
-          <h2>{item.title}</h2>
+        <div className="admin-card-head">
+          <div>
+            <h3>{item.title}</h3>
+            {item.subtitle && <small>{item.subtitle}</small>}
+          </div>
+          <label className="admin-switch">
+            <input
+              type="checkbox"
+              checked={isVisible}
+              onChange={(event) => setIsVisible(event.target.checked)}
+            />
+            <span aria-hidden="true" />
+            {isVisible ? "Hiển thị" : "Đang ẩn"}
+          </label>
         </div>
 
-        <label>
+        <label className="admin-price-field">
           Giá hiển thị
           <input
             value={price}
             onChange={(event) => setPrice(event.target.value)}
             maxLength={50}
-            placeholder="Ví dụ: 820.000 ₫ hoặc Liên hệ"
+            placeholder="820.000 ₫ hoặc Liên hệ"
           />
         </label>
 
         <fieldset className="admin-specifications">
-          <legend>Thông số kỹ thuật</legend>
-          {([
-            ["pieces", "Số mảnh"],
-            ["time", "Thời gian"],
-            ["difficulty", "Độ khó"],
-            ["material", "Chất liệu"],
-            ["size", "Kích thước"],
-            ["audience", "Đối tượng"],
-          ] as const).map(([key, label]) => (
+          <legend>Thông số</legend>
+          {SPECIFICATION_FIELDS.map(([key, label]) => (
             <label key={key}>
               {label}
               <input
@@ -192,111 +374,17 @@ function CatalogEditorCard({
           ))}
         </fieldset>
 
-        <label className="admin-file-field">
-          Ảnh sản phẩm
-          <input
-            type="file"
-            multiple
-            accept="image/jpeg,image/png,image/webp"
-            onChange={(event) => {
-              handleFileChange(Array.from(event.target.files ?? []))
-              event.target.value = ""
-            }}
-          />
-          <span>Chọn nhiều JPG, PNG hoặc WebP - tối đa 5 MB/ảnh, 8 ảnh</span>
-        </label>
-
-        {(galleryUrls.length > 0 || pendingPreviewUrls.length > 0) && (
-          <div
-            className="admin-gallery"
-            aria-label={`Thư viện ảnh ${item.title}`}
-          >
-            {galleryUrls.map((url, index) => (
-              <div
-                className={index === 0 && !newFilesFirst ? "is-cover" : ""}
-                key={url}
-              >
-                <button
-                  type="button"
-                  className="admin-gallery-image"
-                  onClick={() => {
-                    setGalleryUrls((current) =>
-                      moveGalleryImageToFront(current, index),
-                    )
-                    setNewFilesFirst(false)
-                  }}
-                  aria-label={`Đặt ảnh ${index + 1} làm ảnh đại diện`}
-                >
-                  <img src={url} alt="" />
-                </button>
-                <button
-                  type="button"
-                  className="admin-gallery-remove"
-                  onClick={() =>
-                    setGalleryUrls((current) =>
-                      current.filter((_, itemIndex) => itemIndex !== index),
-                    )
-                  }
-                  aria-label={`Xóa ảnh ${index + 1}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            {pendingPreviewUrls.map((url, index) => (
-              <div
-                className={index === 0 && newFilesFirst ? "is-cover" : ""}
-                key={url}
-              >
-                <button
-                  type="button"
-                  className="admin-gallery-image"
-                  onClick={() => {
-                    setFiles((current) =>
-                      moveGalleryImageToFront(current, index),
-                    )
-                    setNewFilesFirst(true)
-                  }}
-                  aria-label={`Đặt ảnh mới ${index + 1} làm ảnh đại diện`}
-                >
-                  <img src={url} alt="" />
-                </button>
-                <button
-                  type="button"
-                  className="admin-gallery-remove"
-                  onClick={() =>
-                    setFiles((current) =>
-                      current.filter((_, itemIndex) => itemIndex !== index),
-                    )
-                  }
-                  aria-label={`Bỏ ảnh mới ${index + 1}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        <small className="admin-gallery-hint">
-          Bấm ảnh để đặt làm ảnh đại diện. Dấu × chỉ có hiệu lực sau khi lưu.
-        </small>
-
-        <label className="admin-visibility-field">
-          <input
-            type="checkbox"
-            checked={isVisible}
-            onChange={(event) => setIsVisible(event.target.checked)}
-          />
-          <span>
-            {isVisible ? "Đang hiển thị với khách" : "Đang ẩn với khách"}
-          </span>
-        </label>
-
         <div className="admin-card-actions">
-          <button type="button" onClick={handleSave} disabled={saving}>
-            {saving ? "Đang lưu…" : "Lưu thay đổi"}
+          <p
+            role="status"
+            className={`admin-save-text is-${saveState.kind === "idle" && isDirty ? "dirty" : saveState.kind}`}
+          >
+            {statusText}
+          </p>
+          <button type="button" onClick={handleSave} disabled={!isDirty || saving || preparing}>
+            <Icon name="check" size={16} />
+            {saving ? "Đang lưu" : "Lưu"}
           </button>
-          {status && <p role="status">{status}</p>}
         </div>
       </div>
     </article>
@@ -422,15 +510,15 @@ export default function AdminCatalog() {
     return () => listener.subscription.unsubscribe()
   }, [])
 
-  const editorItems = useMemo<EditorItem[]>(() => {
-    return adminProducts.flatMap((product) => {
+  const editorGroups = useMemo<EditorGroup[]>(() => {
+    return adminProducts.map((product) => {
       const productSetting = settings.find(
         (setting) => setting.productKey === product.id,
       )
       const productItem: EditorItem = {
         key: product.id,
-        title: product.name,
-        subtitle: "Sản phẩm chính",
+        title: "Sản phẩm chính",
+        subtitle: "",
         price: product.price,
         imageUrl: productSetting?.imageUrl ?? null,
         imageUrls: productSetting?.imageUrls ?? [],
@@ -441,7 +529,7 @@ export default function AdminCatalog() {
       }
       const variantItems = getVariants(product, true).map((variant) => ({
         key: `${product.id}-${variant.id}`,
-        title: `${product.name} · ${variant.name}`,
+        title: variant.name,
         subtitle: variant.finish,
         price: variant.price,
         imageUrl: variant.imageUrl || null,
@@ -456,7 +544,7 @@ export default function AdminCatalog() {
         variant,
       }))
 
-      return [productItem, ...variantItems]
+      return { id: product.id, name: product.name, items: [productItem, ...variantItems] }
     })
   }, [adminProducts, settings, getVariants])
 
@@ -490,7 +578,6 @@ export default function AdminCatalog() {
         <div>
           <p className="admin-kicker">Kiến Tích Việt</p>
           <h1>Quản trị website</h1>
-          <p>Sản phẩm, nội dung trang khách và đánh giá khách hàng.</p>
         </div>
         <div className="admin-header-actions">
           <a href="/" target="_blank" rel="noreferrer">
@@ -532,18 +619,25 @@ export default function AdminCatalog() {
         (loading ? (
           <p>Đang tải danh mục…</p>
         ) : (
-          <section
-            className="admin-product-grid"
-            aria-label="Danh mục sản phẩm"
-          >
-            {editorItems.map((item) => (
-              <CatalogEditorCard
-                key={item.key}
-                item={item}
-                onSaved={() => refresh(false)}
-              />
+          <div className="admin-catalog">
+            {editorGroups.map((group) => (
+              <section className="admin-group" key={group.id} aria-label={group.name}>
+                <header className="admin-group-head">
+                  <h2>{group.name}</h2>
+                  <span>Phiên bản {group.items.length - 1}</span>
+                </header>
+                <div className="admin-group-list">
+                  {group.items.map((item) => (
+                    <CatalogEditorCard
+                      key={item.key}
+                      item={item}
+                      onSaved={() => refresh(false)}
+                    />
+                  ))}
+                </div>
+              </section>
             ))}
-          </section>
+          </div>
         ))}
       {activeTab === "content" && <AdminContentEditor user={user} />}
       {activeTab === "reviews" && <AdminReviews />}

@@ -27,6 +27,17 @@ describe("product gallery validation", () => {
     ).toThrow(/không hợp lệ/)
   })
 
+  it("keeps images already stored for the product even outside the bucket", () => {
+    const stored = [
+      "/images/thap-rua-angle-front.jpg",
+      "https://old-project.supabase.co/storage/v1/object/public/product-images/catalog/p1/a",
+    ]
+    expect(parseTrustedGalleryUrls(JSON.stringify(stored), prefix, stored)).toEqual(stored)
+    expect(() =>
+      parseTrustedGalleryUrls(JSON.stringify(["/images/other.jpg"]), prefix, stored),
+    ).toThrow(/không hợp lệ/)
+  })
+
   it("limits a gallery to eight unique images", () => {
     const existing = Array.from({ length: 7 }, (_, index) => `old-${index}`)
 
