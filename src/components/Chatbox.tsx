@@ -13,6 +13,7 @@ import {
   createChatMessage,
   loadChatHistory,
   saveChatHistory,
+  splitSpeechChunks,
   stripMarkdownForSpeech,
 } from "../features/chat/chatSession"
 import { supabase } from "../integrations/supabase/client"
@@ -115,8 +116,50 @@ export default function Chatbox() {
     setIsSpeaking(false)
   }, [supportsVoiceOutput])
 
+  const fetchSpeechBlob = useCallback(async (text: string) => {
+    try {
+      const { data, error } = await supabase.functions.invoke(
+        "heritage-speech",
+        { body: { text } },
+      )
+      return !error && data instanceof Blob ? data : null
+    } catch {
+      return null
+    }
+  }, [])
+
+  const playSpeechBlob = useCallback(
+    (blob: Blob, generation: number) =>
+      new Promise<"ended" | "stopped" | "error" | "blocked">((resolve) => {
+        const audioUrl = URL.createObjectURL(blob)
+        const audio = new Audio(audioUrl)
+        audioRef.current = audio
+        audioUrlRef.current = audioUrl
+        const finish = (
+          result: "ended" | "stopped" | "error" | "blocked",
+        ) => {
+          URL.revokeObjectURL(audioUrl)
+          if (audioUrlRef.current === audioUrl) audioUrlRef.current = ""
+          resolve(result)
+        }
+        audio.onplay = () => {
+          if (generation === speechGenerationRef.current) {
+            setVoiceNotice("")
+            setIsSpeaking(true)
+          }
+        }
+        audio.onended = () => finish("ended")
+        audio.onpause = () => {
+          if (!audio.ended) finish("stopped")
+        }
+        audio.onerror = () => finish("error")
+        audio.play().catch(() => finish("blocked"))
+      }),
+    [],
+  )
+
   const speakReply = useCallback(
-    async (reply: string) => {
+    async (reply: string, isSpeechScript = false) => {
       if (!supportsVoiceOutput) {
         setVoiceNotice(
           "Trình duyệt này chưa hỗ trợ đọc câu trả lời bằng giọng nói.",
@@ -127,56 +170,45 @@ export default function Chatbox() {
       const activeGeneration = ++speechGenerationRef.current
       setVoiceNotice("Đang chuẩn bị giọng đọc AI…")
 
-      const { data, error } = await supabase.functions.invoke(
-        "heritage-speech",
-        { body: { text: stripMarkdownForSpeech(reply) } },
-      )
+      // Bản lời nói giữ dấu * để giọng đọc biết chỗ cần nhấn mạnh.
+      const spokenText = isSpeechScript
+        ? reply.replace(/\s*\n+\s*/g, " ").trim()
+        : stripMarkdownForSpeech(reply)
+      const chunks = splitSpeechChunks(spokenText)
+      // Tạo âm thanh của mọi đoạn song song, đoạn đầu về là phát ngay.
+      const requests = chunks.map((chunk) => fetchSpeechBlob(chunk))
 
-      if (activeGeneration !== speechGenerationRef.current) return
-
-      if (error || !(data instanceof Blob)) {
-        setVoiceNotice(
-          "Chưa phát được giọng đọc. Anh/chị có thể bấm biểu tượng loa để thử lại.",
-        )
-        return
-      }
-
-      const audioUrl = URL.createObjectURL(data)
-      const audio = new Audio(audioUrl)
-      audioRef.current = audio
-      audioUrlRef.current = audioUrl
-      audio.onplay = () => {
-        if (activeGeneration === speechGenerationRef.current) {
-          setVoiceNotice("")
-          setIsSpeaking(true)
-        }
-      }
-      audio.onended = () => {
-        if (activeGeneration === speechGenerationRef.current) {
+      for (let index = 0; index < requests.length; index += 1) {
+        const blob = await requests[index]
+        if (activeGeneration !== speechGenerationRef.current) return
+        if (!blob) {
           setIsSpeaking(false)
-          setVoiceNotice("")
+          setVoiceNotice(
+            "Chưa phát được giọng đọc. Anh/chị có thể bấm biểu tượng loa để thử lại.",
+          )
+          return
         }
-        URL.revokeObjectURL(audioUrl)
-        if (audioUrlRef.current === audioUrl) audioUrlRef.current = ""
-      }
-      audio.onerror = () => {
-        if (activeGeneration === speechGenerationRef.current) {
+        const result = await playSpeechBlob(blob, activeGeneration)
+        if (activeGeneration !== speechGenerationRef.current) return
+        if (result === "blocked") {
+          setIsSpeaking(false)
+          setVoiceNotice(
+            "Trình duyệt đang chặn tự phát âm thanh. Anh/chị hãy bấm biểu tượng loa dưới câu trả lời.",
+          )
+          return
+        }
+        if (result !== "ended") {
           setIsSpeaking(false)
           setVoiceNotice(
             "Chưa phát được giọng đọc. Anh/chị vui lòng bấm biểu tượng loa để thử lại.",
           )
+          return
         }
       }
-
-      try {
-        await audio.play()
-      } catch {
-        setVoiceNotice(
-          "Trình duyệt đang chặn tự phát âm thanh. Anh/chị hãy bấm biểu tượng loa dưới câu trả lời.",
-        )
-      }
+      setIsSpeaking(false)
+      setVoiceNotice("")
     },
-    [stopSpeaking, supportsVoiceOutput],
+    [fetchSpeechBlob, playSpeechBlob, stopSpeaking, supportsVoiceOutput],
   )
 
   const handleSend = useCallback(
@@ -202,6 +234,8 @@ export default function Chatbox() {
           },
         )
         let reply = data?.reply as string | undefined
+        const speech =
+          reply && typeof data?.speech === "string" ? data.speech : undefined
         if (!reply) {
           let message = data?.error as string | undefined
           if (!message && error && "context" in error) {
@@ -219,10 +253,12 @@ export default function Chatbox() {
           "assistant",
           reply,
           Date.now() + 1,
+          speech,
         )
         if (conversationGenerationRef.current !== conversationGeneration) return
         setMessages((previous) => [...previous, assistantMessage].slice(-30))
-        void speakReply(reply)
+        if (assistantMessage.speech) void speakReply(assistantMessage.speech, true)
+        else void speakReply(reply)
       } catch {
         if (conversationGenerationRef.current !== conversationGeneration) return
         const fallback = "Không kết nối được trợ lý. Vui lòng thử lại."
@@ -513,7 +549,11 @@ export default function Chatbox() {
                       <button
                         className="chat-replay-button"
                         type="button"
-                        onClick={() => void speakReply(message.text)}
+                        onClick={() =>
+                          message.speech
+                            ? void speakReply(message.speech, true)
+                            : void speakReply(message.text)
+                        }
                         aria-label="Đọc câu trả lời bằng giọng AI"
                         title="Nghe câu trả lời"
                       >

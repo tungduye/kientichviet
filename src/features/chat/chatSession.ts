@@ -4,6 +4,8 @@ export interface ChatMessage {
   id: string
   sender: ChatSender
   text: string
+  /** Bản lời nói ngắn, vui, do AI viết riêng để KiTi đọc to. */
+  speech?: string
 }
 
 interface StorageLike {
@@ -14,6 +16,7 @@ interface StorageLike {
 export const CHAT_STORAGE_KEY = "ktv_ai_chat_history_v1"
 export const MAX_CHAT_MESSAGES = 30
 export const MAX_CHAT_MESSAGE_LENGTH = 2000
+export const MAX_SPEECH_SCRIPT_LENGTH = 600
 const MAX_STORED_HISTORY_LENGTH = 100_000
 
 function isChatMessage(value: unknown): value is ChatMessage {
@@ -24,7 +27,8 @@ function isChatMessage(value: unknown): value is ChatMessage {
     typeof candidate.id === "string" &&
     (candidate.sender === "user" || candidate.sender === "assistant") &&
     typeof candidate.text === "string" &&
-    candidate.text.trim().length > 0
+    candidate.text.trim().length > 0 &&
+    (candidate.speech === undefined || typeof candidate.speech === "string")
   )
 }
 
@@ -68,11 +72,14 @@ export function createChatMessage(
   sender: ChatSender,
   text: string,
   timestamp = Date.now(),
+  speech?: string,
 ): ChatMessage {
+  const speechScript = speech?.trim().slice(0, MAX_SPEECH_SCRIPT_LENGTH)
   return {
     id: `${sender}-${timestamp}`,
     sender,
     text: text.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH),
+    ...(speechScript ? { speech: speechScript } : {}),
   }
 }
 
@@ -115,4 +122,23 @@ export function stripMarkdownForSpeech(markdown: string): string {
     .replace(/\.{2,}/g, ".")
     .replace(/\s+/g, " ")
     .trim()
+}
+
+/**
+ * Tách lời đọc thành tối đa 2 đoạn: câu đầu (để phát âm thanh thật sớm)
+ * và phần còn lại (được tạo song song trong lúc câu đầu đang phát).
+ */
+export function splitSpeechChunks(text: string): string[] {
+  const sentences = text
+    .split(/(?<=[.!?…])\s+/u)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+  if (sentences.length <= 1) return sentences.length ? [sentences[0]] : []
+
+  let firstCount = 1
+  // Câu đầu quá ngắn (ví dụ "Ồ!") thì gộp với câu kế để giọng đọc liền mạch.
+  if (sentences[0].length < 14 && sentences.length > 2) firstCount = 2
+  const first = sentences.slice(0, firstCount).join(" ")
+  const rest = sentences.slice(firstCount).join(" ")
+  return rest ? [first, rest] : [first]
 }

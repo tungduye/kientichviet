@@ -6,6 +6,7 @@ import {
   createChatMessage,
   loadChatHistory,
   saveChatHistory,
+  splitSpeechChunks,
   stripMarkdownForSpeech,
 } from "./chatSession"
 
@@ -116,5 +117,48 @@ describe("chat session", () => {
     expect(prompt).toContain("Trợ lý trước đó: Có ba phiên bản.")
     expect(prompt).toContain("CÂU HỎI HIỆN TẠI: Kể tên giúp tôi.")
     expect(prompt.length).toBeLessThanOrEqual(2000)
+  })
+})
+
+describe("speech script", () => {
+  it("keeps the spoken script with the assistant message and restores it", () => {
+    const storage = new MemoryStorage()
+    const message = createChatMessage(
+      "assistant",
+      "Nội dung đầy đủ",
+      1,
+      "  Ồ, hay quá! Bạn thử *ây a* nhé.  ",
+    )
+    expect(message.speech).toBe("Ồ, hay quá! Bạn thử *ây a* nhé.")
+    saveChatHistory(storage, [message])
+    expect(loadChatHistory(storage)[0].speech).toBe(message.speech)
+  })
+
+  it("omits speech when it is blank", () => {
+    expect("speech" in createChatMessage("assistant", "Xin chào", 1, "  ")).toBe(
+      false,
+    )
+  })
+
+  it("splits the first sentence from the rest so audio starts sooner", () => {
+    expect(
+      splitSpeechChunks(
+        "Trải nghiệm AR thú vị lắm đó! Bạn mở mô hình trước nhé. Bạn dùng iPhone hay Android?",
+      ),
+    ).toEqual([
+      "Trải nghiệm AR thú vị lắm đó!",
+      "Bạn mở mô hình trước nhé. Bạn dùng iPhone hay Android?",
+    ])
+  })
+
+  it("merges a very short opener into the next sentence", () => {
+    expect(
+      splitSpeechChunks("Ồ! Hay quá đi. Bạn thử xem nhé."),
+    ).toEqual(["Ồ! Hay quá đi.", "Bạn thử xem nhé."])
+  })
+
+  it("returns one chunk for a single sentence and none for empty text", () => {
+    expect(splitSpeechChunks("Xin chào bạn")).toEqual(["Xin chào bạn"])
+    expect(splitSpeechChunks("   ")).toEqual([])
   })
 })
