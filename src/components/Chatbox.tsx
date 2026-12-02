@@ -257,8 +257,7 @@ export default function Chatbox() {
         )
         if (conversationGenerationRef.current !== conversationGeneration) return
         setMessages((previous) => [...previous, assistantMessage].slice(-30))
-        if (assistantMessage.speech) void speakReply(assistantMessage.speech, true)
-        else void speakReply(reply)
+        void speakReply(reply)
       } catch {
         if (conversationGenerationRef.current !== conversationGeneration) return
         const fallback = "Không kết nối được trợ lý. Vui lòng thử lại."
@@ -550,9 +549,7 @@ export default function Chatbox() {
                         className="chat-replay-button"
                         type="button"
                         onClick={() =>
-                          message.speech
-                            ? void speakReply(message.speech, true)
-                            : void speakReply(message.text)
+                          void speakReply(message.text)
                         }
                         aria-label="Đọc câu trả lời bằng giọng AI"
                         title="Nghe câu trả lời"
