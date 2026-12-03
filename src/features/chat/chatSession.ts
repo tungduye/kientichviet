@@ -118,6 +118,7 @@ export function stripMarkdownForSpeech(markdown: string): string {
     .replace(/[`*_>#~]/g, "")
     .replace(/^\s*[-+]\s+/gm, "")
     .replace(/^\s*\d+[.)]\s+/gm, "")
+    .replace(/([:;,])[ \t]*\n+\s*/g, "$1 ")
     .replace(/\s*\n+\s*/g, ". ")
     .replace(/\.{2,}/g, ".")
     .replace(/\s+/g, " ")
@@ -125,8 +126,8 @@ export function stripMarkdownForSpeech(markdown: string): string {
 }
 
 /**
- * Tách lời đọc thành tối đa 2 đoạn: câu đầu (để phát âm thanh thật sớm)
- * và phần còn lại (được tạo song song trong lúc câu đầu đang phát).
+ * Tách lời đọc thành các đoạn: câu đầu (để phát âm thanh thật sớm)
+ * và các đoạn sau (tạo song song trong lúc đoạn trước đang phát).
  */
 export function splitSpeechChunks(text: string): string[] {
   const sentences = text
@@ -138,7 +139,17 @@ export function splitSpeechChunks(text: string): string[] {
   let firstCount = 1
   // Câu đầu quá ngắn (ví dụ "Ồ!") thì gộp với câu kế để giọng đọc liền mạch.
   if (sentences[0].length < 14 && sentences.length > 2) firstCount = 2
-  const first = sentences.slice(0, firstCount).join(" ")
-  const rest = sentences.slice(firstCount).join(" ")
-  return rest ? [first, rest] : [first]
+  const chunks = [sentences.slice(0, firstCount).join(" ")]
+  // Phần còn lại chia thành các đoạn vừa phải: đoạn nào cũng kịp tạo xong
+  // trước khi đoạn trước phát hết, nên không bị khựng giữa chừng.
+  let current = ""
+  for (const sentence of sentences.slice(firstCount)) {
+    current = current ? `${current} ${sentence}` : sentence
+    if (current.length >= 110) {
+      chunks.push(current)
+      current = ""
+    }
+  }
+  if (current) chunks.push(current)
+  return chunks
 }

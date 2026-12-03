@@ -157,6 +157,17 @@ describe("speech script", () => {
     ).toEqual(["Ồ! Hay quá đi.", "Bạn thử xem nhé."])
   })
 
+  it("keeps a colon followed by a list on one line and splits long text into bounded chunks", () => {
+    expect(stripMarkdownForSpeech("Có ba bản:\n- Basic giá 1\n- Premium giá 2")).toBe(
+      "Có ba bản: Basic giá 1. Premium giá 2",
+    )
+    const sentence = "Đây là một câu khá dài để thử việc chia đoạn."
+    const chunks = splitSpeechChunks(Array(8).fill(sentence).join(" "))
+    expect(chunks.length).toBeGreaterThan(2)
+    expect(chunks.join(" ")).toBe(Array(8).fill(sentence).join(" "))
+    expect(chunks.slice(1).every((chunk) => chunk.length < 260)).toBe(true)
+  })
+
   it("returns one chunk for a single sentence and none for empty text", () => {
     expect(splitSpeechChunks("Xin chào bạn")).toEqual(["Xin chào bạn"])
     expect(splitSpeechChunks("   ")).toEqual([])
